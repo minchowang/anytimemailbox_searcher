@@ -11,14 +11,15 @@ def resident_query():
     #     'Alabama'
     # ]
     us_states = [
-        'Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut', 'DC', 'Delaware',
-        'Florida',
-        'Georgia', 'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas', 'Kentucky', 'Louisiana', 'Maine',
-        'Maryland',
-        'Massachusetts', 'Michigan', 'Minnesota', 'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada',
-        'New-Hampshire',
-        'New-Jersey', 'New-Mexico', 'New-York', 'North-Carolina', 'North-Dakota', 'Ohio', 'Oklahoma', 'Oregon',
-        'Pennsylvania',
+        # 'Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut', 'DC', 'Delaware',
+        # 'Florida',
+        # 'Georgia', 'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas', 'Kentucky', 'Louisiana', 'Maine',
+        # 'Maryland',
+        # 'Massachusetts', 'Michigan', 'Minnesota', 'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada',
+        # 'New-Hampshire',
+        # 'Texas'
+        # 'New-Jersey', 'New-Mexico', 'New-York', 'North-Carolina', 'North-Dakota', 'Ohio', 'Oklahoma', 'Oregon',
+        # 'Pennsylvania',
         'South-Carolina', 'South-Dakota', 'Tennessee', 'Texas', 'Utah', 'Vermont', 'Virginia', 'Washington',
         'West-Virginia', 'Wisconsin', 'Wyoming'
     ]
@@ -31,10 +32,24 @@ def resident_query():
     headers = ["price", "title", "cmar", "addressLine1", "city", "state", "zip5", "zip4", "carrierRoute", "countyName"]
     sheet.append(headers)
 
+    http_headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Macintosh; Mac OS X 10_15_7) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/143.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Encoding": "gzip, deflate, br",
+        "Referer": "https://www.anytimemailbox.com/",
+        "Connection": "keep-alive",
+    }
+
+    # print(response)
     for state in us_states:
         url = 'https://www.anytimemailbox.com/l/usa/' + state
         # 发送HTTP GET请求并获取页面内容
-        response = requests.get(url)
+        response = requests.get(url, headers=http_headers)
         # 检查请求是否成功
         if response.status_code == 200:
             # 使用Beautiful Soup解析HTML
@@ -71,7 +86,7 @@ def resident_query():
                 address_text = t_addr_div.get_text(separator='|').strip()
                 address_parts = address_text.split('|')
 
-                if len(address_parts) >= 3:
+                if len(address_parts) >= 2:
                     street_address = address_parts[0].strip()
                     city_and_state = address_parts[1].strip()
 
@@ -101,59 +116,119 @@ def resident_query():
                 # 将结果添加到列表中
                 results.append(location_info)
 
+                smarty_payload = []
+
+                for item in results:
+                    smarty_payload.append({
+                        "street": item["Street Address"],
+                        "city": item["City"],
+                        "state": item["State"],
+                        "zipcode": item.get("Zip"),
+                        "candidates": 1  # 一般 1 就够了
+                    })
+
             # 打印抓取的信息
             uspsUrl = "https://tools.usps.com/tools/app/ziplookup/zipByAddress"
-            for result in results:
-                print(result)
-                payload = {
-                    "companyName": "",
-                    "address1": result['Street Address'],
-                    "address2": "",
-                    "city": result['City'],
-                    "state": result['State'],
-                    "urbanCode": "",
-                    "zip": result['Zip'],
-                }
+            url = "https://us-street.api.smarty.com/street-address"
+            params = {
+                # "auth-id": "96427710-2ed0-13c7-3474-12b3f00dc570",
+                # "auth-token": "NyQ334p8lg7gUpuUZ3eY"
+                "auth-id": "c87d3ae2-9c64-6ebb-91f3-9a6d08992084",
+                "auth-token": "3PM4xAVVD7cWU2jX2vlD"
+            }
+            headers = {
+                "Content-Type": "application/json; charset=utf-8"
+            }
 
-                # 自定义头部
-                headers = {
-                    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36',
-                    # 设置用户代理
-                    'Referer': 'https://tools.usps.com/zip-code-lookup.htm?byaddress',
-                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                    'Accept': 'application/json, text/javascript, */*; q=0.01',
-                    'Origin': 'https://tools.usps.com',
-                }
+            resp = requests.post(
+                url,
+                params=params,
+                headers=headers,
+                json=smarty_payload,
+                timeout=100
+            )
+            resp.raise_for_status()
+            smarty_results = resp.json()
 
-                # 发送POST请求
-                response = requests.post(uspsUrl, data=payload, headers=headers)
+            # print(smarty_results)
 
-                # 获取响应内容
-                response_json = response.json()
+            for origin, smarty in zip(results, smarty_results):
+                # 'rdi': '
+                components = smarty.get("components", {})
+                metadata = smarty.get("metadata", {})
+                analysis = smarty.get("analysis", {})
+                if metadata.get("rdi") == "Residential":
+                    print(smarty)
+                    continue
 
-                # 获取data字段中的数据
-                data = response_json["addressList"]
+                row_data = [
+                    origin.get("t-price"),
+                    origin.get("t-title"),
+                    metadata.get("rdi"),  # 是否住宅
+                    smarty.get("delivery_line_1"),  # Street
+                    components.get("city_name"),  # City
+                    components.get("state_abbreviation"),  # State
+                    components.get("zipcode"),  # ZIP5
+                    components.get("plus4_code"),  # ZIP4
+                    metadata.get("carrier_route"),  # Carrier Route
+                    metadata.get("county_name"),  # County
+                ]
 
-                print(data)
+                sheet.append(row_data)
+                time.sleep(0.1)
 
-                for state_date in data:
-                    # 提取data中的数据
-                    row_data = [
-                        result["t-price"],
-                        result["t-title"],
-                        state_date["cmar"],
-                        state_date["addressLine1"],
-                        state_date["city"],
-                        state_date["state"],
-                        state_date["zip5"],
-                        state_date["zip4"],
-                        state_date["carrierRoute"],
-                        state_date["countyName"],
-                    ]
 
-                    # 将数据写入Excel
-                    sheet.append(row_data)
-                    time.sleep(0.1)
+            # for result in results:
+            #     print(result)
+            #     payload = {
+            #         "companyName": "",
+            #         "address1": result['Street Address'],
+            #         "address2": "",
+            #         "city": result['City'],
+            #         "state": result['State'],
+            #         "urbanCode": "",
+            #         "zip": result['Zip'],
+            #     }
+            #
+            #     # 自定义头部
+            #     headers = {
+            #         'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36',
+            #         # 设置用户代理
+            #         'Referer': 'https://tools.usps.com/zip-code-lookup.htm?byaddress',
+            #         'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            #         'Accept': 'application/json, text/javascript, */*; q=0.01',
+            #         'Origin': 'https://tools.usps.com',
+            #     }
+            #
+            #     # 发送POST请求
+            #     response = requests.post(uspsUrl, data=payload, headers=headers)
+            #
+            #     # 获取响应内容
+            #     response_json = response.json()
+            #
+            #     # 获取data字段中的数据
+            #     data = response_json["addressList"]
+
+                # print(data)
+                #
+                # for state_date in data:
+                #     # 提取data中的数据
+                #     row_data = [
+                #         result["t-price"],
+                #         result["t-title"],
+                #         state_date["cmar"],
+                #         state_date["addressLine1"],
+                #         state_date["city"],
+                #         state_date["state"],
+                #         state_date["zip5"],
+                #         state_date["zip4"],
+                #         state_date["carrierRoute"],
+                #         state_date["countyName"],
+                #     ]
+                #
+                #     # 将数据写入Excel
+                #     sheet.append(row_data)
+                #     time.sleep(0.1)
 
         else:
             print('Failed to retrieve the web page. Status code:', response.status_code)
